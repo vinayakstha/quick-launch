@@ -1,0 +1,11 @@
+# Only the two build plugins are declared. QuickLaunch Lite has no runtime libraries:
+# ListView, Activity and the framework theme are platform classes. Keeping the APK at ~90 KB.
+[versions]
+agp = "8.13.2"
+kotlin = "2.0.21"
+
+[libraries]
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }

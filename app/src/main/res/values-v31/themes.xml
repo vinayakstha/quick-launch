@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Android 12 (API 31+, what the M21 runs) always shows the system splash screen; it
+      cannot be switched off. A black background with a transparent icon makes it a plain
+      black frame instead of the app icon on a coloured square.
+    -->
+    <style name="Theme.QuickLaunch" parent="@style/Base.Theme.QuickLaunch">
+        <item name="android:windowSplashScreenBackground">@android:color/black</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+        <item name="android:windowSplashScreenAnimationDuration">0</item>
+    </style>
+</resources>

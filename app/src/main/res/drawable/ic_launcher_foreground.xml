@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Adaptive icon foreground, traced from design/app-icon-source.png (design/app-icon-source is
+  icon.png from the lite package folder): three outlined rounded squares (#1C2D25) plus a
+  green loading ring (#00AA5B) with its gap at 4-5 o'clock. Stroke-based vector: crisp at
+  every size, ~1 KB of APK, no per-density bitmaps.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <path
+        android:pathData="M33.33,32.88 H50.13 A0.44,0.44 0 0 1 50.58,33.33 V50.13 A0.44,0.44 0 0 1 50.13,50.58 H33.33 A0.44,0.44 0 0 1 32.88,50.13 V33.33 A0.44,0.44 0 0 1 33.33,32.88 Z"
+        android:strokeColor="#FF1C2D25"
+        android:strokeWidth="3.54"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M58.1,32.88 H74.9 A0.44,0.44 0 0 1 75.35,33.33 V50.13 A0.44,0.44 0 0 1 74.9,50.58 H58.1 A0.44,0.44 0 0 1 57.65,50.13 V33.33 A0.44,0.44 0 0 1 58.1,32.88 Z"
+        android:strokeColor="#FF1C2D25"
+        android:strokeWidth="3.54"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M33.33,57.65 H50.13 A0.44,0.44 0 0 1 50.58,58.1 V74.9 A0.44,0.44 0 0 1 50.13,75.35 H33.33 A0.44,0.44 0 0 1 32.88,74.9 V58.1 A0.44,0.44 0 0 1 33.33,57.65 Z"
+        android:strokeColor="#FF1C2D25"
+        android:strokeWidth="3.54"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M71.7,73.66 A8.85,8.85 0 1 1 73.56,71.82"
+        android:strokeColor="#FF00AA5B"
+        android:strokeWidth="3.54"
+        android:strokeLineCap="round" />
+</vector>
