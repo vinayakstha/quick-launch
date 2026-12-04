@@ -1,13 +1,10 @@
 package com.quicklaunch.lite
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.BroadcastReceiver
-import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -18,10 +15,7 @@ import android.text.TextWatcher
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
-import android.widget.AbsListView
-import android.widget.CheckBox
 import android.widget.EditText
-import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
 import android.widget.Toast
@@ -43,23 +37,19 @@ class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private val refreshing = AtomicBoolean(false)
 
-    private lateinit var prefs: SharedPreferences
     private lateinit var search: EditText
     private lateinit var listView: ListView
     private lateinit var emptyView: TextView
-    private lateinit var reopenView: TextView
+    private lateinit var suggestionBar: View
+    private lateinit var suggestionLabel: TextView
     private lateinit var adapter: AppListAdapter
 
     private val all = ArrayList<AppEntry>(128)
     private val byPkg = HashMap<String, AppEntry>(128)
-    private val rows = ArrayList<Row>(160)
-    private val recents = ArrayList<String>(5)
+    private val rows = ArrayList<AppEntry>(160)
 
     private var query = ""
-    private var showIcons = false
-    private var showRecents = true
-    private var lastPkg: String? = null
-    private var scrolling = false
+    private var suggestion: AppEntry? = null
     private var receiverOn = false
     private var imeRequested = false
 
@@ -72,39 +62,29 @@ class MainActivity : Activity() {
         )
         setContentView(R.layout.activity_main)
 
-        prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-        showIcons = prefs.getBoolean(KEY_ICONS, false)
-        showRecents = prefs.getBoolean(KEY_RECENT, true)
-        lastPkg = prefs.getString(KEY_LAST, null)
-        prefs.getString(KEY_RECENTS, null)?.split('\n')?.forEach { if (it.isNotBlank()) recents.add(it) }
-
         search = findViewById(R.id.search)
         listView = findViewById(R.id.list)
         emptyView = findViewById(R.id.empty)
-        reopenView = findViewById(R.id.reopen)
 
-        adapter = AppListAdapter(this, packageManager, io) {
-            // Repaint only when the list is not moving; a skipped row is bound again later.
-            if (!scrolling) adapter.notifyDataSetChanged()
+        // Top hit bar: sits at the bottom of the content area, i.e. right above the IME.
+        suggestionBar = findViewById(R.id.suggestion)
+        suggestionLabel = findViewById(R.id.suggestion_label)
+        suggestionBar.setOnClickListener { suggestion?.let { launchApp(it.pkg) } }
+        suggestionBar.setOnLongClickListener {
+            suggestion?.let { openAppInfo(it.pkg) }
+            true
         }
-        adapter.showIcons = showIcons
+
+        adapter = AppListAdapter(this)
         listView.adapter = adapter
 
         listView.setOnItemClickListener { _, _, position, _ ->
-            adapter.getItem(position).entry?.let { launchApp(it.pkg) }
+            launchApp(adapter.getItem(position).pkg)
         }
         listView.setOnItemLongClickListener { _, _, position, _ ->
-            val entry = adapter.getItem(position).entry ?: return@setOnItemLongClickListener false
-            openAppInfo(entry.pkg)
+            openAppInfo(adapter.getItem(position).pkg)
             true
         }
-        listView.setOnScrollListener(object : AbsListView.OnScrollListener {
-            override fun onScrollStateChanged(v: AbsListView?, state: Int) {
-                scrolling = state != AbsListView.OnScrollListener.SCROLL_STATE_IDLE
-            }
-
-            override fun onScroll(v: AbsListView?, first: Int, visible: Int, total: Int) = Unit
-        })
 
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
@@ -114,14 +94,6 @@ class MainActivity : Activity() {
                 rebuildRows()
             }
         })
-
-        reopenView.setOnClickListener {
-            val pkg = lastPkg
-            if (pkg == null) toast(getString(R.string.no_last_app)) else launchApp(pkg)
-        }
-        applyLastAppState()
-
-        findViewById<TextView>(R.id.settings).setOnClickListener { showSettings() }
 
         // 1) Cached list first: a few-KB file read, no PackageManager call, list on screen
         //    in the first frame.
@@ -168,10 +140,6 @@ class MainActivity : Activity() {
         super.onStop()
     }
 
-    override fun onTrimMemory(level: Int) {
-        super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) adapter.trimIcons()
-    }
 
     override fun onDestroy() {
         io.shutdownNow()
@@ -211,32 +179,79 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Filtering: prefix matches first, then contains, both case-insensitive. */
+    /**
+     * Filtering: exact label first, then prefix, then contains, all case-insensitive.
+     * The single best match is *not* put in the list: it goes to the pinned bar instead, so
+     * the same app is never offered twice on one screen.
+     */
     private fun rebuildRows() {
         rows.clear()
         val q = query.lowercase()
+        val best = if (q.isEmpty()) null else bestMatch(q)
         if (q.isEmpty()) {
-            if (showRecents && recents.isNotEmpty()) {
-                val recentEntries = ArrayList<AppEntry>(RECENT_LIMIT)
-                for (pkg in recents) byPkg[pkg]?.let { recentEntries.add(it) }
-                if (recentEntries.isNotEmpty()) {
-                    rows.add(Row.header(getString(R.string.section_recent)))
-                    for (e in recentEntries) rows.add(Row.app(e))
-                    rows.add(Row.header(getString(R.string.section_all)))
-                }
-            }
-            for (e in all) rows.add(Row.app(e))
+            for (e in all) rows.add(e)
         } else {
-            for (e in all) if (e.key.startsWith(q)) rows.add(Row.app(e))
-            for (e in all) if (!e.key.startsWith(q) && e.key.contains(q)) rows.add(Row.app(e))
+            for (e in all) if (e !== best && e.key == q) rows.add(e)
+            for (e in all) if (e !== best && e.key != q && e.key.startsWith(q)) rows.add(e)
+            for (e in all) {
+                if (e !== best && e.key != q && !e.key.startsWith(q) && e.key.contains(q)) rows.add(e)
+            }
         }
 
         adapter.setRows(rows)
+        updateSuggestion(best)
 
-        val isEmpty = rows.isEmpty()
+        // An empty list is fine when the bar is offering something: not a "no match" state.
+        val isEmpty = rows.isEmpty() && best == null
         emptyView.visibility = if (isEmpty) View.VISIBLE else View.GONE
         if (isEmpty) {
             emptyView.text = if (all.isEmpty()) getString(R.string.nothing_cached) else getString(R.string.no_matches)
+        }
+    }
+
+    /** Best match for [q]: an exact label wins, then the first prefix hit, then the first contains. */
+    private fun bestMatch(q: String): AppEntry? {
+        var prefix: AppEntry? = null
+        var contains: AppEntry? = null
+        for (e in all) {
+            if (e.key == q) return e
+            if (e.key.startsWith(q)) {
+                if (prefix == null) prefix = e
+            } else if (contains == null && e.key.contains(q)) {
+                contains = e
+            }
+        }
+        return prefix ?: contains
+    }
+
+    /**
+     * Shows [best] in the pinned bar, or hides it when there is nothing to recommend.
+     * The list gets bottom padding equal to the bar so its last row can still be reached.
+     */
+    private fun updateSuggestion(best: AppEntry?) {
+        if (best == null) {
+            suggestion = null
+            if (suggestionBar.visibility != View.GONE) suggestionBar.visibility = View.GONE
+            listView.clipToPadding = true
+            if (listView.paddingBottom != 0) {
+                listView.setPadding(listView.paddingLeft, listView.paddingTop, listView.paddingRight, 0)
+            }
+            return
+        }
+        suggestion = best
+        suggestionLabel.text = best.label
+        if (suggestionBar.visibility != View.VISIBLE) suggestionBar.visibility = View.VISIBLE
+        // Bar height is unknown on the very first measure, so fall back to its 1dp + 56dp.
+        val barHeight = if (suggestionBar.height > 0) {
+            suggestionBar.height
+        } else {
+            (57 * resources.displayMetrics.density).toInt()
+        }
+        listView.clipToPadding = false
+        if (listView.paddingBottom != barHeight) {
+            listView.setPadding(
+                listView.paddingLeft, listView.paddingTop, listView.paddingRight, barHeight
+            )
         }
     }
 
@@ -249,7 +264,6 @@ class MainActivity : Activity() {
             return
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        remember(pkg)
         try {
             startActivity(intent)
         } catch (t: Throwable) {
@@ -258,24 +272,6 @@ class MainActivity : Activity() {
         }
         // Leave nothing of ours resident once the other app is in front.
         finish()
-    }
-
-    private fun remember(pkg: String) {
-        lastPkg = pkg
-        recents.remove(pkg)
-        recents.add(0, pkg)
-        while (recents.size > RECENT_LIMIT) recents.removeAt(recents.size - 1)
-        prefs.edit()
-            .putString(KEY_LAST, pkg)
-            .putString(KEY_RECENTS, recents.joinToString("\n"))
-            .apply()
-        applyLastAppState()
-    }
-
-    private fun applyLastAppState() {
-        val has = lastPkg != null
-        reopenView.isEnabled = has
-        reopenView.alpha = if (has) 1f else 0.35f
     }
 
     private fun openAppInfo(pkg: String) {
@@ -288,43 +284,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---------------------------------------------------------------- settings
-
-    private fun showSettings() {
-        val pad = (16 * resources.displayMetrics.density).toInt()
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad / 2, pad, 0)
-        }
-        val iconsBox = CheckBox(this).apply {
-            text = getString(R.string.setting_show_icons)
-            isChecked = showIcons
-        }
-        val recentBox = CheckBox(this).apply {
-            text = getString(R.string.setting_show_recent)
-            isChecked = showRecents
-        }
-        box.addView(iconsBox)
-        box.addView(recentBox)
-
-        iconsBox.setOnCheckedChangeListener { _, checked ->
-            showIcons = checked
-            prefs.edit().putBoolean(KEY_ICONS, checked).apply()
-            adapter.showIcons = checked
-            rebuildRows()
-        }
-        recentBox.setOnCheckedChangeListener { _, checked ->
-            showRecents = checked
-            prefs.edit().putBoolean(KEY_RECENT, checked).apply()
-            rebuildRows()
-        }
-
-        AlertDialog.Builder(this)
-            .setTitle(R.string.settings_title)
-            .setView(box)
-            .setPositiveButton(R.string.close, null)
-            .show()
-    }
 
     // ---------------------------------------------------------------- misc
 
@@ -336,13 +295,4 @@ class MainActivity : Activity() {
     }
 
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
-
-    private companion object {
-        const val PREFS = "ql"
-        const val KEY_ICONS = "show_icons"
-        const val KEY_RECENT = "show_recents"
-        const val KEY_LAST = "last_pkg"
-        const val KEY_RECENTS = "recents"
-        const val RECENT_LIMIT = 5
-    }
 }

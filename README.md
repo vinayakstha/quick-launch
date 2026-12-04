@@ -24,8 +24,8 @@ apps/
    └─ src/main/
       ├─ AndroidManifest.xml               <queries> launcher intents, singleTask, no permissions
       ├─ java/com/quicklaunch/lite/
-      │  ├─ MainActivity.kt                UI, filtering, cache-first startup, settings dialog
-      │  ├─ AppListAdapter.kt              BaseAdapter over a shared row list + lazy icons
+      │  ├─ MainActivity.kt                UI, filtering, top-hit bar, cache-first startup
+      │  ├─ AppListAdapter.kt              BaseAdapter over a shared list, text-only rows
       │  ├─ AppLoader.kt                   the only PackageManager access (background thread)
       │  ├─ AppCache.kt                    plain-text cache in filesDir
       │  └─ AppEntry.kt                    (package, label, pre-lowercased key)
@@ -35,9 +35,8 @@ apps/
       └─ res/
          ├─ drawable/ic_launcher_foreground.xml   icon glyph as a ~1 KB vector (strokes + arc)
          ├─ mipmap-anydpi-v26/ic_launcher.xml     adaptive icon: pale-green bg + line-art glyph
-         ├─ layout/activity_main.xml       search bar + ListView + empty text
+         ├─ layout/activity_main.xml       search bar + ListView + empty text + top-hit bar
          ├─ layout/row_app.xml             one app row (fixed 48dp)
-         ├─ layout/row_header.xml          section header
          ├─ values/themes.xml              black framework Material theme, no animations
          ├─ values-v31/themes.xml          invisible (black) Android 12 system splash
          └─ values/strings.xml, colors.xml
@@ -45,7 +44,7 @@ apps/
 
 There is **no** ListView-header view, no fragments, no ViewModel, no DI, no database and no
 library dependencies at all — not even `androidx.core`. RecyclerView was allowed but ListView
-wins here: it is a platform class (0 bytes of APK), recycles 2 view types, and needs no
+wins here: it is a platform class (0 bytes of APK), recycles one view type, and needs no
 `androidx.recyclerview` dependency, which keeps the APK at ~90 KB instead of ~400 KB.
 
 ---
@@ -144,10 +143,9 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 | **Cache format = `pkg\tlabel` lines in `filesDir/apps.tsv`** | ~40 bytes per app, no parser, no database open cost, no SQLite file, no Room dependency. Header line carries a version + row count so a truncated file is discarded rather than trusted. | No indexes, no queries. We never need them: the list is kept in memory as an `ArrayList`. |
 | **Background scan on every open, applied only when it differs** | Finding out "did anything change?" already costs one `queryIntentActivities`. Getting that answer off the UI thread is free in perceived latency, and comparing package+label lists means an app *update* (same count, new label) is also caught. | One scan per open on a MIN_PRIORITY thread instead of a count check plus a scan. No extra PackageManager calls, no stale labels. The file is rewritten only when something changed. |
 | **`PACKAGE_ADDED / REMOVED / CHANGED` receiver registered in `onStart`, unregistered in `onStop`** | Installs/updates made while the launcher is visible refresh immediately, and the broadcast receiver costs nothing when the app is closed. | Broadcasts arriving while the app is closed are missed — the scan at next open covers them. A manifest receiver would keep the process wake-up-able, which we refuse. |
-| **Single-threaded executor, `Thread.MIN_PRIORITY`** | All `PackageManager` work (scan, per-icon `getApplicationIcon`) is serialised on one low-priority thread, so it never competes with the keyboard or the scroll. Icon loads cannot stampede. | One icon at a time: during a fast fling, icons may appear a few ms later. |
-| **`ListAdapter` + `notifyDataSetChanged()` on one shared `ArrayList<Row>`** | Filtering 200 entries is ~10 µs; rebuilding one list and repainting is cheaper than DiffUtil's diff + animation work on a device this weak. No allocation per keystroke (buffer is reused, labels are pre-lowercased once). | Whole list rebinds on a keystroke. At 200 rows only ~8 are visible, so this is one screen's worth of `getView`. |
+| **Single-threaded executor, `Thread.MIN_PRIORITY`** | All `PackageManager` work (the scan and the cache write) is serialised on one low-priority thread, so it never competes with the keyboard or the scroll. | A slow scan can delay the cache write by one open. Harmless: the next open rescans. |
+| **`BaseAdapter` + `notifyDataSetChanged()` on one shared `ArrayList<AppEntry>`** | Filtering 200 entries is ~10 µs; rebuilding one list and repainting is cheaper than DiffUtil's diff + animation work on a device this weak. No allocation per keystroke (buffer is reused, labels are pre-lowercased once). | Whole list rebinds on a keystroke. At 200 rows only ~8 are visible, so this is one screen's worth of `getView` — a single `TextView` each, no bitmaps. |
 | **Prefix matches first, then contains** | Matches your spec and gives the expected "typing 2 letters hits the app you meant" behaviour. | Two O(n) passes instead of one. Irrelevant at this size. |
-| **Icons off by default; lazy load on bind; `LruCache` of 32; evicted on `TRIM_MEMORY_RUNNING_LOW`** | Icons are the single biggest RAM and JPEG/decode cost in a launcher. Off = text-only rows, no bitmap at all. On = decoded only for rows actually drawn, never during scroll repaints, and evicted under memory pressure. | With icons on, you pay ~a few hundred KB and a short decode per new row. That is the setting you toggle. |
 | **`finish()` right after `startActivity`** | The launcher activity is destroyed while the target app is still starting, so no launcher instance sits in the background holding 200 strings and a list. | The first frame back in the launcher is a cold start… which is exactly what the cache makes cheap (<300 ms). |
 | **`launchMode="singleTask"`** | Tapping the launcher icon while an instance exists reuses it instead of stacking copies. | None. |
 | **Black theme, `windowAnimationStyle = @null`, no splash, no transitions** | AMOLED pixels that are black are off, and skipping the window animations removes two animation frames on every open. | No entrance animation. Intentional. |
@@ -190,15 +188,20 @@ no `<uses-permission>` in the merged manifest.
 
 - [ ] Open the app: the keyboard appears and the list is filled. No white flash, no splash
       image, no animation.
-- [ ] Type `goo` → Google apps first (prefix matches), then apps containing "goo".
+- [ ] Type `goo` → the best match (the app whose label starts with the query, exact label
+      first) sits alone in the pinned bar; the list below holds the remaining matches, prefix
+      matches first, then apps merely containing the query.
+- [ ] No app is offered twice: whatever the bar shows is not repeated in the list.
 - [ ] Type garbage → "No apps match".
-- [ ] Clear the field → RECENT (if enabled) + ALL APPS sections.
+- [ ] Clear the field → the full app list returns: plain names, no icons, no section headers.
 - [ ] Tap an app → it opens, and the launcher is *gone* (see B).
+- [ ] Type a query → the best match appears in a bar pinned at the bottom of the list, right
+      above the keyboard; tapping it opens that app. The bar shows the name only, no action
+      label.
+- [ ] Clear the field → the pinned bar disappears.
 - [ ] Long-press an app → its App Info screen opens; press Back → you are back in the launcher
       with your query intact.
-- [ ] Launch two apps in a row → *Reopen last app* (`↺`) opens the second one.
-- [ ] Toggle **Show icons** in `⚙` → icons appear on visible rows without scrolling first.
-- [ ] Toggle **Show recent apps** → RECENT section disappears/appears immediately.
+- [ ] Launch two apps in a row → both open normally and nothing is remembered afterwards.
 - [ ] Close the app, install something from Play Store, reopen → the new app is in the list.
 
 ### B. "Is it really not running after it closes?"
@@ -238,10 +241,10 @@ adb shell dumpsys package com.quicklaunch.lite | grep -i "grantedPermissions\|re
 3. Then check:
 - [ ] **QuickLaunch** opens from the UPSM grid and the list is populated (cached, no scan
       needed) even though background data/CPU are throttled.
-- [ ] Search filters correctly, the keyboard opens.
-- [ ] Tap an app → it opens and returns you to the UPSM context afterwards.
+- [ ] Search filters correctly, the keyboard opens.- [ ] Tap an app → it opens and returns you to the UPSM context afterwards.
 - [ ] **Reopen last app** still works after a screen-off/on cycle (this is its main use case).
 - [ ] Long-press → App Info opens (or shows Samsung's restricted screen for system apps).
+- [ ] The pinned top-hit bar sits directly above the keyboard and opens the app when tapped.
 - [ ] Turn UPSM off → launching still works; nothing was persisted in a broken state.
 - [ ] In UPSM, confirm the app is not in the notification shade and does not appear in
       *Battery usage* as a background consumer. It only counts the seconds it was on screen.

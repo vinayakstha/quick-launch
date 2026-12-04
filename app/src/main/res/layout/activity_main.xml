@@ -30,18 +30,6 @@
             android:importantForAutofill="no"
             android:maxLines="1"
             android:singleLine="true" />
-
-        <TextView
-            android:id="@+id/reopen"
-            style="@style/TopBarAction"
-            android:contentDescription="@string/reopen_last_desc"
-            android:text="@string/reopen_last" />
-
-        <TextView
-            android:id="@+id/settings"
-            style="@style/TopBarAction"
-            android:contentDescription="@string/settings_desc"
-            android:text="@string/settings" />
     </LinearLayout>
 
     <View
@@ -75,6 +63,48 @@
             android:textColor="@color/hint"
             android:textSize="14sp"
             android:visibility="gone" />
+
+        <!--
+          Top hit: the best match for the current query, pinned to the bottom of the
+          content area. Because the window is adjustResize, that bottom edge is exactly
+          the top of the keyboard, so the recommended app is one tap away.
+        -->
+        <LinearLayout
+            android:id="@+id/suggestion"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:background="#FF0E0E0E"
+            android:clickable="true"
+            android:focusable="true"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="#FF1A1A1A" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp">
+
+                <TextView
+                    android:id="@+id/suggestion_label"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="@android:color/white"
+                    android:textSize="16sp" />
+
+            </LinearLayout>
+
+        </LinearLayout>
     </FrameLayout>
 
 </LinearLayout>
